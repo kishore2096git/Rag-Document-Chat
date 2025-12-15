@@ -143,9 +143,16 @@ if prompt := st.chat_input("Ask something about your document..."):
             message_placeholder.markdown("**Thinking...** ⏳")
             
             try:
+                # Prepare history (last 10 messages excluding current one)
+                # We exclude the last one because we just appended it above as the current prompt.
+                history_to_send = st.session_state.messages[:-1] 
+                
                 response = requests.post(
                     f"{BACKEND_URL}/chat", 
-                    json={"question": prompt}
+                    json={
+                        "question": prompt,
+                        "chat_history": history_to_send
+                    }
                 )
                 if response.status_code == 200:
                     answer = response.json().get("answer", "No answer found.")

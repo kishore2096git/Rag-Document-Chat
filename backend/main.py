@@ -78,11 +78,11 @@ class HFChatLLM(LLM):
             response = self.client.chat_completion(
                 messages=messages, 
                 model=self.model_id, 
-                max_tokens=512
+                max_tokens=256
             )
             content = response.choices[0].message.content
             # Clean up artifacts often returned by Zephyr/Mistral in this mode
-            prefixes_to_remove = ["[ASST]:", "Assistant:", "AI:", "<|assistant|>"]
+            prefixes_to_remove = ["[ASST]:", "Assistant:", "AI:", "<|assistant|>", "<|>", "Based on the context"]
             for prefix in prefixes_to_remove:
                 if content.strip().startswith(prefix):
                     content = content.strip()[len(prefix):].strip()
@@ -92,6 +92,7 @@ class HFChatLLM(LLM):
 
 class ChatRequest(BaseModel):
     question: str
+    chat_history: List[dict] = [] # List of {"role": "user/assistant", "content": "..."}
 
 @app.post("/upload")
 async def upload_file(file: UploadFile = File(...)):
@@ -137,11 +138,13 @@ async def upload_file(file: UploadFile = File(...)):
         # Create QA Chain
         # Strict Prompt Template for RAG
         template = """<|system|>
-You are a professional assistant for document analysis. 
-1. Use ONLY the provided Context to answer the Question.
-2. If the answer is NOT in the Context, strictly say: "I cannot find relevant information in the document regarding your question."
-3. Do NOT use your own outside knowledge.
-4. Keep the answer concise and to the point.
+You are a precise, no-nonsense analyst.
+Answer the question using ONLY the provided Context.
+Rules:
+1. Maximum 50 words.
+2. Use bullet points for lists.
+3. Be direct. No filler words.
+4. If answer is missing, say "Data not found."
 </s>
 <|user|>
 Context:
@@ -157,7 +160,7 @@ Question:
         qa_chain = RetrievalQA.from_chain_type(
             llm=llm,
             chain_type="stuff",
-            retriever=vector_store.as_retriever(search_kwargs={"k": 5}),
+            retriever=vector_store.as_retriever(search_kwargs={"k": 3}),
             chain_type_kwargs={"prompt": prompt}
         )
         
@@ -179,10 +182,61 @@ async def chat(request: ChatRequest):
         raise HTTPException(status_code=400, detail="Please upload a document first.")
     
     try:
-        # Run chain
-        response = qa_chain.invoke({"query": request.question})
-        return {"answer": response["result"]}
+        # 1. Determine the actual search query
+        search_query = request.question
+        
+        # If we have history, we might need to rephrase the question
+        if request.chat_history:
+            # Construct a prompt for the "Contextualizer" Agent
+            history_text = ""
+            for msg in request.chat_history[-4:]: # Only look at last 4 messages for context
+                role = "User" if msg.get("role") == "user" else "Assistant"
+                content = msg.get("content", "")
+                history_text += f"{role}: {content}\n"
+            
+            rephrase_prompt = f"""<|system|>
+You are an expert at rephrasing questions.
+Given the following conversation history and a follow-up question, rephrase the follow-up question to be a standalone question.
+If the follow-up question is already standalone, return it exactly as is.
+Do NOT answer the question. Only rephrase it.
+</s>
+<|user|>
+Chat History:
+{history_text}
+
+Follow-up Question:
+{request.question}
+
+Standalone Question:
+</s>
+<|assistant|>"""
+            
+            # We need access to the LLM to run this rephrasing
+            # We can access it via the qa_chain.llm provided it is accessible
+            # Or simpler: just re-instantiate or use the helper if we had one.
+            # Fortunately valid `llm` instance is buried in `qa_chain.llm_chain.llm`
+            # But let's just create a quick instance or use the one we have if we made it global.
+            # Since `qa_chain` is global and has the LLM, let's try to use it.
+            
+            # Actually, `qa_chain.combine_documents_chain.llm_chain.llm` is deep.
+            # Let's just create a new lightweight instance for this metadata task or make LLM global.
+            # Making LLM global is easier.
+            
+            llm_for_rephrase = HFChatLLM(hf_token=HF_TOKEN)
+            search_query = llm_for_rephrase.invoke(rephrase_prompt)
+            print(f"DEBUG: Original: {request.question} -> Rephrased: {search_query}")
+            
+        # 2. Run chain with the (potentially rephrased) query
+        response = qa_chain.invoke({"query": search_query})
+        
+        # 3. Return the result (and maybe the rephrased query for debug)
+        return {
+            "answer": response["result"],
+            "debug_rephrased_question": search_query
+        }
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Error processing question: {str(e)}")
 
 if __name__ == "__main__":

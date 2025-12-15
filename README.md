@@ -1,131 +1,129 @@
-# 📘 RAG Document Chatbot - Professional Documentation
+# 📘 RAG Document Chatbot: Comprehensive Technical Documentation
 
-## 1. Executive Summary
-This project is a **Retrieval-Augmented Generation (RAG)** system designed to allow users to interact strictly with the content of their uploaded documents (PDF/DOCX). It eliminates the need to manually search through large files by enabling a natural language chat interface that retrieves relevant sections and generates precise answers using a Large Language Model (LLM).
-
-The system is built with a **microservices-oriented architecture** (decoupled Frontend and Backend) to ensure scalability, maintainability, and clean separation of concerns.
+## 1. Project Goal
+The primary objective of this project is to build a **Retrieval-Augmented Generation (RAG)** system.
+- **Problem:** Standard LLMs (like ChatGPT) do not know about your private documents (PDFs/DOCXs) and cannot answer questions specific to them.
+- **Solution:** We build a bridge. We "retrieve" relevant parts of your document and feed them to the LLM so it can "generate" an answer based *only* on that content.
+- **Strictness:** The system interprets documents strictly, refusing to answer irrelevant questions (e.g., asking about the capital of France when analyzing a resume).
 
 ---
 
-## 2. High-Level Architecture
+## 2. Architecture & Communication Flow
 
-The system follows a standard Client-Server architecture with a specialized RAG pipeline.
+The system uses a **Client-Server Microservices Architecture**.
 
+### High-Level Diagram
 ```mermaid
-graph TD
-    User[User] -->|Uploads File| FE[Frontend (Streamlit)]
-    User -->|Asks Question| FE
-    
-    subgraph "Frontend Layer"
-        FE
-    end
-    
-    FE -->|HTTP API Requests| BE[Backend (FastAPI)]
-    
-    subgraph "Backend Layer"
-        BE
-        Splitter[Text Splitter]
-        Embed[HF Embeddings]
-        VectorDB[(FAISS Vector Store)]
-        LLM[Custom LLM Wrapper]
-    end
-    
-    subgraph "External Services"
-        HF_API[Hugging Face Inference API]
+graph LR
+    subgraph "Terminal 2: Frontend"
+        UI[Streamlit App]
+        Browser[Web Browser]
     end
 
-    %% Data Flow - Upload
-    BE -->|Raw Text| Splitter
-    Splitter -->|Chunks| Embed
-    Embed -->|Vectors| VectorDB
-    
-    %% Data Flow - Chat
-    BE -->|Query| VectorDB
-    VectorDB -->|Retrieved Context| LLM
-    LLM -->|Prompt + Context| HF_API
-    HF_API -->|Answer| LLM
-    LLM -->|Cleaned Response| BE
-    BE -->|JSON| FE
+    subgraph "Terminal 1: Backend"
+        API[FastAPI Server]
+        Logic[RAG Logic / LangChain]
+        DB[(FAISS Vector Store)]
+    end
+
+    subgraph "External Cloud"
+        HF[Hugging Face API]
+    end
+
+    Browser <-->|User Interaction| UI
+    UI <-->|HTTP Requests (JSON)| API
+    API <-->|Python Calls| Logic
+    Logic <-->|Embeddings| DB
+    Logic <-->|Inference| HF
 ```
+
+### How Components Talk to Each Other
+1.  **Frontend (Streamlit)**: acts as the "face". It captures user input (files, text) but does *no* heavy processing. It packages data into **HTTP Requests** and sends them to port 8000.
+2.  **Backend (FastAPI)**: acts as the "brain". It sits on port 8000, waiting for requests. When it gets a file or question, it runs the complex logic (LangChain, Vector Search) and returns the result as **JSON**.
 
 ---
 
-## 3. Technology Stack & Decision Matrix
+## 3. Why Two Terminals?
+This is a critical concept in modern web development. We are running **two separate computer programs** that talk to each other over a local network.
 
-We selected the following technologies based on performance, cost-efficiency (Free Tier compatibility), and industry standards.
+1.  **Terminal 1 (The Backend Server):**
+    - **Command:** `uvicorn backend.main:app --reload`
+    - **Role:** This process is a *Daemon* or *Server*. It runs forever (until you stop it). It has no visual interface. It purely listens for data coming in on `http://localhost:8000`.
+    - **Why it needs its own terminal:** If you close this terminal, the "Brain" dies. The frontend will have no one to talk to (`Connection Refused` error).
 
-| Component | Technology | Reasoning |
+2.  **Terminal 2 (The Frontend Interface):**
+    - **Command:** `streamlit run frontend/app.py`
+    - **Role:** This process generates the website you see in your browser. It tells your browser how to draw buttons and text.
+    - **Why it needs its own terminal:** It is a separate python process. While Streamlit is running, it blocks the terminal, so you can't run the backend in the same window simultaneously.
+
+---
+
+## 4. Step-by-Step Execution Flow
+
+### A. The Upload Flow
+1.  **User** drops a PDF into the Streamlit UI.
+2.  **Frontend** sends a `POST /upload` request to the Backend with the file binary.
+3.  **Backend** saves the file locally to `uploaded_docs/`.
+4.  **Backend** uses `PyPDFLoader` to extract text from the PDF.
+5.  **Backend** splits the text into small "chunks" (1000 characters each) using `RecursiveCharacterTextSplitter`.
+6.  **Backend** sends these chunks to **Hugging Face** to turn them into numbers (Embeddings).
+7.  **Backend** stores these numbers in **FAISS** (our fast in-memory database).
+8.  **Backend** responds: "File processed successfully."
+
+### B. The Chat Flow
+1.  **User** asks: "What is an encoder?"
+2.  **Frontend** sends `POST /chat` with `{"question": "What is an encoder?"}`.
+3.  **Backend** takes the question and turns it into numbers (Embedding).
+4.  **Backend** searches **FAISS**: "Find me the 5 text chunks most similar to this question."
+5.  **Backend** constructs a **Prompt**:
+    > "System: Answer using ONLY this context: [Chunk 1, Chunk 2...] User: What is an encoder?"
+6.  **Backend** sends this prompt to the **Hugging Face LLM** (Zephyr).
+7.  **LLM** generates the answer.
+8.  **Backend** cleans the answer (removes weird prefixes like `[ASST]:`).
+9.  **Backend** responds with the clear text Answer.
+10. **Frontend** displays the answer in a chat bubble.
+
+---
+
+## 5. Errors We Faced & Fixes
+| Error | Cause | Fix |
 | :--- | :--- | :--- |
-| **Backend Framework** | **FastAPI** | Selected for its high performance (Asynchronous), automatic API documentation (Swagger UI), and type safety with Pydantic. It is the industry standard for Python AI microservices. |
-| **Frontend Framework** | **Streamlit** | Chosen for rapid prototyping and its ability to handle data visualization and file uploads with minimal boilerplate. It allows for a clean, reactive UI purely in Python. |
-| **Orchestration** | **LangChain** | The de-facto framework for building LLM applications. It abstracts the complexity of chaining retrieval, prompt engineering, and LLM interaction. |
-| **Vector Store** | **FAISS** (Facebook AI Similarity Search) | An in-memory vector store that is extremely fast and requires no external database setup (unlike Pinecone or Weaviate), making it ideal for this local-file deployment. |
-| **LLM Provider** | **Hugging Face** (Zephyr-7b-beta) | A high-quality open-source model. We chose **Zephyr-7b-beta** over Mistral-v0.2 because Zephyr offers superior instruction-following capabilities on the free tier without aggressive alignment blocking. |
-| **Embeddings** | **all-MiniLM-L6-v2** | A lightweight, fast, and highly effective sentence transformer model optimized for semantic search. |
+| **PyTorch DLL Error (WinError 1114)** | The local `sentence-transformers` library tried to use GPU drivers that clashed with Windows system files. | **Fix:** Switched to `HuggingFaceEndpointEmbeddings`. Instead of doing heavy math on your laptop, we send the text to Hugging Face's servers to get embeddings. |
+| **Hugging Face 410 (Deprecated)** | The URL `api-inference.huggingface.co` was retired by Hugging Face recently. | **Fix:** Updated the code to use the modern `InferenceClient` and `langchain_huggingface` library which uses the new `router.huggingface.co` system. |
+| **"Model not supported for text-generation"** | On the free tier, models like Zephyr/Mistral are restricted to "Conversational" tasks only. Direct text generation is blocked. | **Fix:** We wrote a **Custom Driver (`HFChatLLM`)**. This driver tricks the system by formatting our request as a "Chat" (User/Assistant) instead of a raw text completion, bypassing the block. |
+| **Hallucinations (Answering unrelated Qs)** | The model would answer general questions (e.g., "Capital of France") using its own training data instead of the PDF. | **Fix:** Improved Prompt Engineering. We added strict instructions: *"If the answer is NOT in the Context, strictly say: I cannot find relevant information."* |
+| **UI Visibility Issues** | Code was using a Dark Theme, and Streamlit defaults caused poor contrast (Black text on Black BG). | **Fix:** Injected Custom CSS into Streamlit to enforce a "Mild Light Theme" with high-contrast text and glassmorphism styling. |
 
 ---
 
-## 4. Key Implementation Details & Challenges
-
-### 4.1. The "Free Tier" Challenge (API Restrictions)
-**Problem:** The Hugging Face Free Inference API restricts "text-generation" tasks for popular models like Mistral and Zephyr, often returning an error: *`Model is not supported for task text-generation`*.
-**Solution:** We implemented a **Custom LLM Wrapper (`HFChatLLM`)**.
-- Instead of using the standard `HuggingFaceEndpoint` (which uses the blocked `text-generation` endpoint), we pioneered a custom class inheriting from `LLM`.
-- This wrapper routes requests to the **Conversational (Chat Completion)** API endpoint, which is allowed on the free tier, ensuring reliable access to high-quality models.
-
-### 4.2. Strict Anti-Hallucination Prompting
-**Problem:** LLMs tend to use their pre-trained knowledge. If reading a resume, asking "What is the capital of France?" might still return "Paris" even if not in the document.
-**Solution:** We implemented a **Strict System Prompt**:
-> *1. Use ONLY the provided Context to answer.*
-> *2. If the answer is NOT in the Context, strictly say: "I cannot find relevant information..."*
-This ensures the system acts as a strict document analyzer, not a general chatbot.
-
-### 4.3. High-Contrast "Mild Light" UI
-**Problem:** Standard dark modes can suffer from contrast issues (black text on dark backgrounds).
-**Solution:** We implemented a custom CSS injection in Streamlit that forces:
-- **Soft White Backgrounds (`#f5f7f9`)** for reduced eye strain.
-- **High-Contrast Dark Text (`#31333F`)** for maximum readability.
-- **Glassmorphism:** Elements have subtle borders and shadows to create depth.
+## 6. Tech Stack
+- **Language:** Python 3.13
+- **Frameworks:** FastAPI (Backend), Streamlit (Frontend), LangChain (Orchestrator).
+- **AI Models:** 
+    - LLM: `HuggingFaceH4/zephyr-7b-beta` (Smart, free instruction-following model).
+    - Embeddings: `sentence-transformers/all-MiniLM-L6-v2` (Fast semantic search).
+- **Tools:** FAISS (Vector DB), Git (Version Control).
 
 ---
 
-## 5. Setup & Installation Guide
+## 7. Phase 2 Update: Conversational Memory (Feature Addition)
 
-### Prerequisites
-- Python 3.9+
-- A Hugging Face API Token
+### Overview
+In this phase, we upgraded the system from a stateless Question-Answer engine to a **Conversational Agent**.
+- **Before:** Each question was treated in isolation. "What is it?" would fail because the system didn't know what "it" was.
+- **After:** The system now understands context. It "remembers" previous turns and can resolve pronouns like "it", "he", or "that".
 
-### Step 1: Backend Setup
-```bash
-cd backend
-pip install -r requirements.txt
-# Create .env file with HUGGINGFACEHUB_API_TOKEN=your_token
-uvicorn main:app --reload
-```
+### Implementation Logic
+We implemented a **"Two-Step Agent"** workflow in the backend:
 
-### Step 2: Frontend Setup
-```bash
-cd frontend
-pip install -r requirements.txt
-streamlit run app.py
-```
+1.  **Frontend Update:**
+    - The Streamlit app now sends the entire `chat_history` (list of previous user/ai messages) to the backend along with the new question.
+2.  **Backend Update (`Contextualizer`):**
+    - When a request comes in, the backend checks for `chat_history`.
+    - It uses the LLM to **Rephrase** the question.
+    - *Input:* History=["User: Who is Vaswani?", "AI: Vaswani is..."] + New Question="What did he write?"
+    - *LLM Output (Rephrased):* "What did Vaswani write?"
+3.  **Retrieval & Answer:**
+    - The system searches the vector database using the *Rephrased Question*, ensuring it finds the correct documents even if the user used pronouns.
 
----
-
-## 6. API Reference
-
-### `POST /upload`
-- **Description:** Uploads and processes a PDF/DOCX file.
-- **Input:** `Multipart/Form-Data` file.
-- **Process:** Extraction -> Chunking (1000 chars) -> Embedding -> FAISS Indexing.
-- **Output:** `{"message": "Successfully processed..."}`
-
-### `POST /chat`
-- **Description:** Asks a question about the active document.
-- **Input:** `{"question": "What is the encoder?"}`
-- **Process:** Vector Search (Top 5 chunks) -> Prompt Construction -> LLM Inference.
-- **Output:** `{"answer": "The encoder is composed of..."}`
-
----
-
-*Generated by Antigravity Agent - 2025*
+This makes the system feel much more intelligent an "Agent-like".
