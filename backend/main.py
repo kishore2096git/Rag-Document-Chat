@@ -4,7 +4,7 @@ from typing import List, Optional
 from fastapi import FastAPI, UploadFile, File, HTTPException, Body
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from langchain_community.document_loaders import PyPDFLoader, Docx2txtLoader
+from langchain_community.document_loaders import PyPDFLoader, Docx2txtLoader, TextLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.vectorstores import FAISS
 from langchain_huggingface import HuggingFaceEndpoint, HuggingFaceEndpointEmbeddings
@@ -47,9 +47,10 @@ if not HF_TOKEN:
     print("WARNING: HUGGINGFACEHUB_API_TOKEN not found in environment variables.")
 
 # Initialize Embeddings (API)
-# Using the new class to avoid 410 Gone errors from deprecated endpoint
+# Using Multilingual model for Cross-Language RAG
+# User prefers API over local execution despite potential 502 errors
 embedding_model = HuggingFaceEndpointEmbeddings(
-    model="sentence-transformers/all-MiniLM-L6-v2",
+    model="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
     huggingfacehub_api_token=HF_TOKEN
 )
 
@@ -94,9 +95,26 @@ class ChatRequest(BaseModel):
     question: str
     chat_history: List[dict] = [] # List of {"role": "user/assistant", "content": "..."}
 
+# Global list to track active files
+active_filenames = []
+
+@app.post("/reset")
+async def reset_knowledge_base():
+    global vector_store, qa_chain, active_filenames
+    vector_store = None
+    qa_chain = None
+    active_filenames = []
+    
+    # Optional: Delete files from disk
+    if os.path.exists(uploaded_files_dir):
+        shutil.rmtree(uploaded_files_dir)
+        os.makedirs(uploaded_files_dir, exist_ok=True)
+        
+    return {"message": "Knowledge base cleared."}
+
 @app.post("/upload")
 async def upload_file(file: UploadFile = File(...)):
-    global vector_store, qa_chain
+    global vector_store, qa_chain, active_filenames
     
     # Save file locally
     file_path = os.path.join(uploaded_files_dir, file.filename)
@@ -108,10 +126,12 @@ async def upload_file(file: UploadFile = File(...)):
         loader = PyPDFLoader(file_path)
     elif file.filename.endswith(".docx"):
         loader = Docx2txtLoader(file_path)
+    elif file.filename.endswith(".txt"):
+        loader = TextLoader(file_path, encoding="utf-8")
     else:
         # Simple cleanup
         os.remove(file_path)
-        raise HTTPException(status_code=400, detail="Unsupported file format. Please upload PDF or DOCX.")
+        raise HTTPException(status_code=400, detail="Unsupported file format. Please upload PDF, DOCX, or TXT.")
     
     try:
         documents = loader.load()
@@ -127,9 +147,15 @@ async def upload_file(file: UploadFile = File(...)):
              raise HTTPException(status_code=400, detail="Could not extract text from file.")
 
         # Create/Update Vector Store
-        # For this simple app, we are recreating the store on each upload for simplicity 
-        # (or "Just parse one PDF" as per requirements)
-        vector_store = FAISS.from_documents(texts, embedding_model)
+        if vector_store is None:
+            # First document
+            vector_store = FAISS.from_documents(texts, embedding_model)
+        else:
+            # Append to existing
+            vector_store.add_documents(texts)
+            
+        if file.filename not in active_filenames:
+            active_filenames.append(file.filename)
         
         # Initialize LLM
         # using custom wrapper for Chat API
@@ -138,13 +164,12 @@ async def upload_file(file: UploadFile = File(...)):
         # Create QA Chain
         # Strict Prompt Template for RAG
         template = """<|system|>
-You are a precise, no-nonsense analyst.
-Answer the question using ONLY the provided Context.
+You are a strict documentation assistant.
 Rules:
-1. Maximum 50 words.
-2. Use bullet points for lists.
-3. Be direct. No filler words.
-4. If answer is missing, say "Data not found."
+1. Answer ONLY the specific question asked. 
+2. Do NOT include extra information or other definitions found in the context.
+3. If the Context does not contain the answer, say "Data not found."
+4. Be crisp and direct. Max 50 words.
 </s>
 <|user|>
 Context:
@@ -164,7 +189,7 @@ Question:
             chain_type_kwargs={"prompt": prompt}
         )
         
-        return {"message": f"Successfully processed {file.filename}. You can now start chatting!", "filename": file.filename}
+        return {"message": f"Successfully processed {file.filename}.", "filename": file.filename, "active_files": active_filenames}
 
     except Exception as e:
         import traceback

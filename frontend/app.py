@@ -90,29 +90,59 @@ st.markdown("### 🤖 Ask your document anything. It's fast and powered by AI.")
 # Sidebar for File Upload
 with st.sidebar:
     st.image("https://cdn-icons-png.flaticon.com/512/4712/4712035.png", width=50)
-    st.header("Upload Document")
-    uploaded_file = st.file_uploader("Drop your file here", type=['pdf', 'docx'])
+
+    # Dynamic Header based on state
+    has_active_files = "active_files" in st.session_state and len(st.session_state["active_files"]) > 0
     
-    if uploaded_file and "file_uploaded" not in st.session_state:
-        with st.spinner("Processing file..."):
+    if has_active_files:
+        st.header("Add Another Document")
+    else:
+        st.header("Upload Document")
+
+    # Uploader
+    # We use a unique key based on the number of active files to force a reset after success
+    # This gives the "clearing" effect without complex loop logic
+    uploader_key = f"uploader_{len(st.session_state.get('active_files', []))}"
+    
+    uploaded_file = st.file_uploader(
+        "Drop your file here", 
+        type=['pdf', 'docx', 'txt'], 
+        accept_multiple_files=False,
+        key=uploader_key
+    )
+    
+    if uploaded_file:
+        with st.spinner(f"Processing {uploaded_file.name}..."):
             files = {"file": (uploaded_file.name, uploaded_file, uploaded_file.type)}
             try:
                 response = requests.post(f"{BACKEND_URL}/upload", files=files)
                 if response.status_code == 200:
-                    st.success("File processed successfully!")
-                    st.session_state["file_uploaded"] = True
-                    st.session_state["filename"] = uploaded_file.name
+                    st.success(f"✅ Uploaded: {uploaded_file.name}")
+                    
+                    # Update active files list
+                    data = response.json()
+                    if "active_files" in data:
+                        st.session_state["active_files"] = data["active_files"]
+                    
+                    st.rerun()
                 else:
                     st.error(f"Error: {response.json().get('detail', 'Unknown error')}")
             except Exception as e:
                 st.error(f"Connection Error: {e}")
 
-    if "filename" in st.session_state:
-         st.markdown(f"**Active File:** `{st.session_state['filename']}`")
-         if st.button("Clear File", type="primary"):
-             del st.session_state["file_uploaded"]
-             del st.session_state["filename"]
-             st.rerun()
+    # Display Active Files
+    if has_active_files:
+        st.markdown("### 📂 Active Documents")
+        for f in st.session_state["active_files"]:
+            st.markdown(f"- 📄 `{f}`")
+            
+        if st.button("Clear Knowledge Base", type="primary"):
+            try:
+                requests.post(f"{BACKEND_URL}/reset")
+                st.session_state["active_files"] = []
+                st.rerun()
+            except Exception as e:
+                st.error(f"Error resetting: {e}")
 
 # Chat Interface
 if "messages" not in st.session_state:
@@ -132,7 +162,7 @@ if prompt := st.chat_input("Ask something about your document..."):
     st.session_state.messages.append({"role": "user", "content": prompt})
     
     # Get answer from backend
-    if "file_uploaded" not in st.session_state:
+    if "active_files" not in st.session_state or not st.session_state["active_files"]:
         response_text = "⚠️ Please upload a document first to start chatting."
         with st.chat_message("assistant", avatar="🤖"):
             st.markdown(response_text)

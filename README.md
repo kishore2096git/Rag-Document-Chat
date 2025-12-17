@@ -127,3 +127,28 @@ We implemented a **"Two-Step Agent"** workflow in the backend:
     - The system searches the vector database using the *Rephrased Question*, ensuring it finds the correct documents even if the user used pronouns.
 
 This makes the system feel much more intelligent an "Agent-like".
+
+---
+
+## 8. Phase 3 Update: Multi-Document & Multilingual Support (Feature Addition)
+
+### Goal
+Transform the system into a "Polyglot Research Assistant" capable of handling multiple documents simultaneously.
+
+1.  **Multi-Document Knowledge Base:**
+    *   **Logic Change:** Switched from "Overwrite" mode to "Append" mode.
+    *   **Workflow:** Users can upload Document A, then Document B, and the AI answers questions based on *both*.
+    *   **Supported Formats:** Added support for `.txt` files (in addition to `.pdf` and `.docx`).
+    *   **UI:** Implemented a dynamic "Add Another Document" workflow that clears the uploader after each success.
+
+2.  **Multilingual Capabilities:**
+    *   **Model:** Switched embeddings to `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`.
+    *   **Benefit:** Enables Cross-Language RAG (e.g., Upload a Spanish document -> Ask in English -> Get English answer).
+
+3.  **Refined "Hallucination Control":**
+    *   **Problem:** AI was using internal knowledge (e.g., naming Indian states when asked, even if unrelated to the doc).
+    *   **Fix:** Updated System Prompt with strict "Context-Only" rules and negative constraints ("Do NOT use your own knowledge", "Do NOT include extra definitions").
+
+4.  **Files Changed:**
+    *   `backend/main.py`: Update `/upload` logic, imports, prompt templates, and switching embedding model.
+    *   `frontend/app.py`: New "Fire-and-Forget" uploader UI, Active Files list.
