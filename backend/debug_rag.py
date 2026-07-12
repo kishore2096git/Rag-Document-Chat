@@ -1,5 +1,7 @@
 import os
+# pyrefly: ignore [missing-import]
 from dotenv import load_dotenv
+# pyrefly: ignore [missing-import]
 from huggingface_hub import InferenceClient
 
 # Load env
@@ -13,7 +15,7 @@ if not hf_token:
 
 print("--- Testing Chat Completion (Conversational Task) ---")
 
-model = "HuggingFaceH4/zephyr-7b-beta"
+model = "Qwen/Qwen2.5-72B-Instruct"
 client = InferenceClient(token=hf_token)
 
 print(f"\nTesting {model} with chat_completion...")

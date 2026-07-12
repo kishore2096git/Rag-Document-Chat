@@ -7,6 +7,5 @@ langchain-community
 faiss-cpu
 pypdf
 python-docx
-sentence-transformers
 huggingface-hub
 python-dotenv

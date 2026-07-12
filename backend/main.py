@@ -55,7 +55,7 @@ embedding_model = HuggingFaceEndpointEmbeddings(
 )
 
 class HFChatLLM(LLM):
-    model_id: str = "HuggingFaceH4/zephyr-7b-beta"
+    model_id: str = "Qwen/Qwen2.5-72B-Instruct"
     hf_token: str
     client: Any = None
 
